@@ -1,0 +1,26 @@
+[Unit]
+Description=Devman review notifications
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=devmanbot
+Group=devmanbot
+WorkingDirectory=/opt/devman-review-bot
+EnvironmentFile=/etc/devman-review-bot.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/devman-review-bot/.venv/bin/python /opt/devman-review-bot/bot.py
+Restart=always
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -10,6 +10,8 @@ from dotenv import load_dotenv
 from telegram.error import BadRequest, NetworkError, RetryAfter, TelegramError, Unauthorized
 from telegram.utils.request import Request
 
+from telegram_logging import TelegramLogsHandler
+
 
 LONG_POLLING_URL = 'https://dvmn.org/api/long_polling/'
 logger = logging.getLogger(__name__)
@@ -79,7 +81,12 @@ def watch_reviews(session, bot, chat_id, read_timeout=100, retry_delay=5):
             logger.warning('Devman HTTP %s; retrying.', status)
             time.sleep(retry_delay)
         except (ValueError, KeyError):
-            logger.warning('Unexpected Devman response; retrying with the same timestamp.')
+            logger.exception('Unexpected Devman response; retrying with the same timestamp.')
+            time.sleep(retry_delay)
+        except TelegramError:
+            raise
+        except Exception:
+            logger.exception('Review processing failed; retrying with the same timestamp.')
             time.sleep(retry_delay)
 
 
@@ -105,8 +112,29 @@ def main():
         proxy_url=os.getenv('PROXY_URL') or None,
         connect_timeout=10, read_timeout=30,
     )
+    log_request = None
+    log_handler = None
     try:
         bot = telegram.Bot(token=telegram_token, request=request)
+        log_token = os.getenv('LOGGER_BOT_TOKEN')
+        log_chat_id = os.getenv('LOGGER_CHAT_ID')
+        if bool(log_token) != bool(log_chat_id):
+            logger.error('Set both LOGGER_BOT_TOKEN and LOGGER_CHAT_ID, or neither.')
+            return 1
+        if log_token:
+            if log_token == telegram_token:
+                logger.error('Use a separate bot for LOGGER_BOT_TOKEN.')
+                return 1
+            log_request = Request(
+                proxy_url=os.getenv('PROXY_URL') or None,
+                connect_timeout=10, read_timeout=10,
+            )
+            log_bot = telegram.Bot(token=log_token, request=log_request)
+            log_handler = TelegramLogsHandler(
+                log_bot, log_chat_id, secrets=(devman_token, telegram_token, log_token),
+            )
+            log_handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(name)s: %(message)s'))
+            logging.getLogger().addHandler(log_handler)
         with requests.Session() as session:
             session.headers['Authorization'] = f'Token {devman_token}'
             logger.info('Waiting for Devman reviews. Press Ctrl+C to stop.')
@@ -120,6 +148,11 @@ def main():
         logger.error('Telegram rejected the request. Check the bot token, chat ID and bot permissions.')
         return 1
     finally:
+        if log_handler:
+            logging.getLogger().removeHandler(log_handler)
+            log_handler.close()
+        if log_request:
+            log_request.stop()
         request.stop()
     return 0
 

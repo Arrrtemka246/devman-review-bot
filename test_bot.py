@@ -63,6 +63,20 @@ class ReviewBotTests(unittest.TestCase):
 
     @patch('bot.time.sleep')
     @patch('bot.time.time', return_value=100)
+    def test_unexpected_error_is_logged_and_processing_resumes(self, clock, sleep):
+        responses = [ZeroDivisionError('test failure'),
+                     {'status': 'timeout', 'timestamp_to_request': 105},
+                     KeyboardInterrupt()]
+        with patch('bot.fetch_reviews', side_effect=responses) as fetch:
+            with self.assertLogs('bot', level='ERROR') as logs:
+                with self.assertRaises(KeyboardInterrupt):
+                    watch_reviews(MagicMock(), MagicMock(), 'chat')
+        self.assertIn('ZeroDivisionError', logs.output[0])
+        self.assertEqual([c.args[1] for c in fetch.call_args_list], [100, 100, 105])
+        sleep.assert_called_once_with(5)
+
+    @patch('bot.time.sleep')
+    @patch('bot.time.time', return_value=100)
     def test_invalid_response_does_not_advance_cursor(self, clock, sleep):
         responses = [{'status': 'unexpected'}, {'status': 'found'}, KeyboardInterrupt()]
         with patch('bot.fetch_reviews', side_effect=responses) as fetch:
